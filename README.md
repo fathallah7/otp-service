@@ -66,6 +66,9 @@ otp-service/
 │   ├── server/              # Gin routes and centralized error responses
 │   └── storage/             # Redis connection initialization
 ├── .env.example
+├── .dockerignore         # Excludes local secrets and development files from builds
+├── Dockerfile            # Builds API and worker binaries into one runtime image
+├── compose.yaml          # Runs Redis, API, and worker
 ├── go.mod
 └── go.sum
 ```
@@ -76,32 +79,20 @@ Key dependencies are [Gin](https://github.com/gin-gonic/gin), [go-redis](https:/
 
 ### Prerequisites
 
-- Go **1.27.1 or later**, as declared in `go.mod`.
-- A running Redis instance reachable by both the API and worker.
+- For the container setup: Docker with Docker Compose.
+- For a direct local run: Go **1.27.1 or later**, as declared in `go.mod`, and a Redis instance reachable by both the API and worker.
 - SMTP credentials for email delivery, or WhatsApp Cloud API credentials and a template matching the development payload for WhatsApp testing.
 - OpenSSL if using the secret-generation command below.
 
-### 1. Install dependencies and check Redis
+### 1. Configure the environment
 
-Run commands from the repository root:
-
-```bash
-go mod download
-redis-cli -h localhost -p 6379 ping
-# PONG
-```
-
-Use the host and port of your Redis instance if it is not local. The current Redis clients configure an address only; Redis authentication, TLS, and database selection are not exposed through environment variables.
-
-### 2. Configure the environment
-
-For a new local setup, copy the template:
+For either setup, copy the template:
 
 ```bash
 cp .env.example .env
 ```
 
-Both processes load `.env` from their working directory. Existing environment variables take precedence. `.env` is ignored by Git.
+When run directly, both processes load `.env` from their working directory, with existing environment variables taking precedence. Docker Compose requires this file and injects its values into the API and worker containers. `.env` is ignored by Git and excluded from the Docker build context by `.dockerignore`.
 
 | Variable | Default | Purpose |
 | --- | --- | --- |
@@ -120,7 +111,7 @@ Both processes load `.env` from their working directory. Existing environment va
 | `WHATSAPP_TEMPLATE_NAME` | None | Development template name |
 | `WHATSAPP_TEMPLATE_LANGUAGE` | None | Template language code, such as `en_US` |
 
-`REDIS_ADDR` is not currently listed in `.env.example`; add it to `.env` if you need a different address. Configure the provider variables for the channel you plan to use.
+`REDIS_ADDR` is not currently listed in `.env.example`; add it to `.env` if you need a different address when running directly with Go. Compose sets `REDIS_ADDR=redis:6379` for both containers and `PORT=8080` for the API, overriding those values from `.env`. Configure the provider variables for the channel you plan to use.
 
 Generate the HMAC key and copy the output into `OTP_HMAC_KEY`:
 
@@ -132,7 +123,37 @@ Use the same key in both processes and keep it stable across restarts. Changing 
 
 The WhatsApp sender currently builds a test template body with three text parameters: `Test User`, the generated OTP, and a hard-coded date. The configured template must match that payload. A production authentication-template payload is not implemented.
 
-### 3. Start the API and worker
+### 2. Start with Docker Compose
+
+From the repository root, build the image and start Redis, the API, and the worker:
+
+```bash
+docker compose up --build -d
+docker compose ps
+```
+
+The Dockerfile builds both Go binaries and runs them in a small image as a non-root user. Compose uses the same image for the API and worker, waits for Redis to pass its health check, and stores Redis data in the `redis_data` volume. The API is available only on the host's loopback interface at `http://localhost:8080`.
+
+To follow the application logs or stop the stack:
+
+```bash
+docker compose logs -f api worker
+docker compose down
+```
+
+`docker compose down` leaves the Redis volume in place for the next run.
+
+### 3. Start directly with Go
+
+Run commands from the repository root. First, install Go dependencies and check that your Redis instance is reachable:
+
+```bash
+go mod download
+redis-cli -h localhost -p 6379 ping
+# PONG
+```
+
+Use the host and port of your Redis instance if it is not local. The current Redis clients configure an address only; Redis authentication, TLS, and database selection are not exposed through environment variables.
 
 In one terminal:
 
